@@ -1025,15 +1025,27 @@ running in it. The offer then says `home.http: true` and a running home's status
 **What you take on.** You serve to the public, from your address and under your name, whatever a renter
 publishes: it can be a phishing page or malware, and the complaint comes to you. Turn it on only if you
 will answer such mail. Use a name apart from `CHARTER_HOST_URL`'s, so a bad home does not hurt the
-reputation of the host's own address or share cookies with it. To take one home's address down, close
-its lease; a home with no running lease answers 503.
+reputation of the host's own address or share cookies with it.
+
+**Taking one home's address down (the door).** On the box:
+`docker compose -f deploy/door/docker-compose.yml run --rm charter-door node dist/door/main.js web block <homeId>`
+(`web unblock <homeId>`, `web list`). The home id is the 16 hex in the name after the `h`. The running door
+reads the file (`web-blocks.json` in its data dir): a lease already running is turned off at its host
+within a minute (the door's signed `POST /v1/leases/:id/web`), and every later lease on that home is
+opened with no web address. Off means the name answers 404, no certificate is ordered for it, and the
+lease status carries no `access.http`; SSH and the lease itself are untouched. `unblock` turns a running
+lease on again within a minute.
+
+**Grant homes have none.** A home the fund has approved or is paying for is opened with no web address
+(job arg `WEB=0`), and unblocking never turns one on. A lease its renter opens after the grant is over is
+an ordinary one.
 
 **How it is wired.** The home's port 8080 is published on the host's loopback only (`127.0.0.1:<SSH
 port + 1000>`, so 23000 to 23099), never on the public address. `charter-host` runs a web router on
 `127.0.0.1:7402` (`CHARTER_HOME_WEB_LISTEN_PORT`): it reads the home from the `Host` header and sends
 the request to that loopback port. Caddy terminates TLS for `*.<name>` and proxies to the router, with
 on-demand certificates: before ordering one it asks the router (`GET /ask?domain=<name>`), which says
-yes only for a home this host holds. A home still cannot start a connection: the firewall
+yes only for a home this host holds and whose address is not off. A home still cannot start a connection: the firewall
 (`charter-home-net.sh`) only lets its answers to the router out, as with SSH.
 
 **Setting it up.**

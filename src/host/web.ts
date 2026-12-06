@@ -1,5 +1,5 @@
 import { request, type IncomingMessage, type RequestListener, type ServerResponse } from 'node:http';
-import { isLive } from '../lease.js';
+import { isLive, webOff } from '../lease.js';
 import { HOME_WEB_PORT, homeIdOfWebName, webPortOf, type HomeStore } from './homes.js';
 import type { LeaseStore } from './store.js';
 
@@ -8,9 +8,10 @@ export interface HomeWebDeps {
   domain: string;
   /**
    * The loopback port of a home's web server when a lease is running in it, 'stopped' when this host
-   * holds the home but nothing runs in it, undefined when it is no home of this host.
+   * holds the home but nothing runs in it, 'off' when the running lease has no web address (webOff),
+   * undefined when it is no home of this host.
    */
-  lookup: (homeId: string) => { port: number } | 'stopped' | undefined;
+  lookup: (homeId: string) => { port: number } | 'stopped' | 'off' | undefined;
   /** How long a home may take to start answering, in ms. Default 60 s. */
   timeoutMs?: number;
 }
@@ -33,7 +34,9 @@ function passed(headers: IncomingMessage['headers']): Record<string, string | st
 /** Whether a TLS certificate may be issued for `name`: only a home this host holds (Caddy's on-demand `ask`). */
 export function webAsk(deps: HomeWebDeps, name: string | undefined): boolean {
   const id = homeIdOfWebName(name, deps.domain);
-  return id !== undefined && deps.lookup(id) !== undefined;
+  if (id === undefined) return false;
+  const home = deps.lookup(id);
+  return home !== undefined && home !== 'off';
 }
 
 /** `lookup` over the host's own records: a home answers only while a lease is running in it. */
@@ -41,8 +44,9 @@ export function homeWebLookup(store: LeaseStore, homes: HomeStore): HomeWebDeps[
   return (homeId) => {
     const rec = homes.get(homeId);
     if (!rec) return undefined;
-    const running = store.all().some((l) => l.homeId === homeId && isLive(l) && l.state === 'running');
-    return running ? { port: webPortOf(rec) } : 'stopped';
+    const running = store.all().find((l) => l.homeId === homeId && isLive(l) && l.state === 'running');
+    if (!running) return 'stopped';
+    return webOff(running) ? 'off' : { port: webPortOf(rec) };
   };
 }
 
@@ -64,6 +68,7 @@ export function homeWebHandler(deps: HomeWebDeps): RequestListener {
       }
     }
     if (home === undefined) return note(res, 404, 'There is no home at this name.');
+    if (home === 'off') return note(res, 404, 'This home has no web address.');
     if (home === 'stopped') return note(res, 503, 'This home is not running.');
     const up = request(
       { host: '127.0.0.1', port: home.port, method: req.method, path: req.url, headers: passed(req.headers), timeout: deps.timeoutMs ?? 60_000 },

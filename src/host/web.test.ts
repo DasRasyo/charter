@@ -145,3 +145,23 @@ test('homeWebLookup: a running lease gives the home\'s loopback web port; a held
   store.put({ ...lease, state: 'closed' });
   assert.equal(lookup(ID), 'stopped');
 });
+
+test('homeWebLookup: a lease opened with WEB=0 (the door\'s "no web address") is off, though it runs', () => {
+  const store = new LeaseStore();
+  const homes = new HomeStore();
+  homes.put({ homeId: ID, port: 22003, createdAt: 1, paidOnce: true });
+  store.put({ id: 'l1', offerId: 'o', job: { image: 'charter-home', args: { WEB: '0' } }, state: 'running', createdAt: 1, paidIntervals: 1, homeId: ID });
+  assert.equal(homeWebLookup(store, homes)(ID), 'off');
+});
+
+test('a home whose web address is off answers 404, and no certificate is issued for it', async () => {
+  const r = await router(() => 'off');
+  try {
+    const res = await call(r.port, NAME);
+    assert.equal(res.status, 404);
+    assert.match(res.body, /no web address/);
+    assert.equal(webAsk({ domain: DOMAIN, lookup: () => 'off' }, NAME), false);
+  } finally {
+    await r.close();
+  }
+});
