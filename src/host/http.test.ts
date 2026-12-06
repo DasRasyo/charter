@@ -250,6 +250,37 @@ test('a later tick whose payment does not settle is undone: the lease runs on to
   }
 });
 
+test('a first tick whose gate throws while settling is undone', async () => {
+  // As the x402 middleware when its facilitator cannot be reached: the handler has answered, then the gate
+  // rejects instead of answering 402.
+  const throwing: Gate = async (_req, res, next) => {
+    const end = res.end.bind(res);
+    let ended!: () => void;
+    const answered = new Promise<void>((r) => (ended = r));
+    (res as unknown as { end: (...a: unknown[]) => unknown }).end = () => {
+      ended();
+      return res;
+    };
+    next();
+    await answered;
+    res.end = end;
+    throw new Error('facilitator unreachable');
+  };
+  const t = await setup(undefined, throwing);
+  try {
+    const open = await t.signed('POST', '/v1/leases', { job: JOB });
+    const leaseId = open.body.leaseId as string;
+    const tick = await t.signed('POST', `/v1/leases/${leaseId}/ticks`, { index: 0 });
+    assert.ok(tick.status >= 500, 'the door is told the tick failed');
+    await until(() => t.store.get(leaseId)!.state === 'closed');
+    const l = t.store.get(leaseId)!;
+    assert.equal(l.closedReason, 'missed_tick');
+    assert.equal(l.paidIntervals, 0, 'no interval was paid');
+  } finally {
+    t.done();
+  }
+});
+
 test('a tick that settles is not undone', async () => {
   const t = await setup();
   try {
